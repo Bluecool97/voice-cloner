@@ -15,7 +15,7 @@ A complete voice cloning and text-to-speech application built with React, FastAP
 
 ### Prerequisites
 
-- **Python 3.11** (required for Chatterbox)
+- **Python 3.10** (required for Chatterbox)
 - **Node.js** (v18+ recommended)
 - **Git**
 
@@ -31,7 +31,7 @@ cd voice-cloner
 #### Create Python Virtual Environment
 
 ```bash
-python3.11 -m venv .venv
+python3.10 -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 ```
 
@@ -199,7 +199,7 @@ This project uses the Chatterbox TTS model from ResembleAI:
 ### Common Issues
 
 **Backend won't start:**
-- Ensure Python 3.11 is installed
+- Ensure Python 3.10 is installed
 - Check that all pip dependencies are installed
 - Verify the virtual environment is activated
 
