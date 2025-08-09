@@ -1,0 +1,20 @@
+[
+{
+    "id": "edith",
+    "name": "E.D.I.T.H",
+    "audio_prompt": "voice-audio/edith.wav",
+    "deletable": false
+  },
+  {
+    "id": "jarvis",
+    "name": "Jarvis",
+    "audio_prompt": "voice-audio/jarvis.wav",
+    "deletable": false
+  },
+  {
+    "id": "karen",
+    "name": "Karen",
+    "audio_prompt": "voice-audio/karen.wav",
+    "deletable": false
+  }
+]

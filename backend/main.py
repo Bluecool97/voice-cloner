@@ -1,0 +1,175 @@
+from fastapi import FastAPI, HTTPException, UploadFile, Form
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import json
+import os
+import time
+import shutil
+import uuid
+import torchaudio # for saving audio
+from chatterbox import ChatterboxTTS # or however you import your model
+
+app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+class ReadRequest(BaseModel):
+    voice: str
+    text: str
+
+class DeleteVoiceRequest(BaseModel):
+    voice_id: str
+
+# Load voices with audio prompt paths
+def load_voices():
+    voices_path = os.path.join(os.path.dirname(__file__), "voices.json")
+    if not os.path.exists(voices_path):
+        raise FileNotFoundError("voices.json not found")
+    with open(voices_path, "r") as f:
+        return json.load(f)
+
+def save_voices(voices_data):
+    voices_path = os.path.join(os.path.dirname(__file__), "voices.json")
+    with open(voices_path, "w") as f:
+        json.dump(voices_data, f, indent=2)
+
+def build_voice_audio_map(voices_data):
+    """Build voice audio map from voices data"""
+    return {v["id"]: os.path.join(os.path.dirname(__file__), v["audio_prompt"]) for v in voices_data}
+
+def refresh_voices_data():
+    """Refresh both voices and voice_audio_map from file"""
+    global voices, voice_audio_map
+    voices = load_voices()
+    voice_audio_map = build_voice_audio_map(voices)
+
+# Initial load
+voices = load_voices()
+voice_audio_map = build_voice_audio_map(voices)
+
+# Load your Chatterbox TTS model ONCE here (adjust device if needed)
+model = ChatterboxTTS.from_pretrained("mps") # or "cpu"
+
+@app.get("/voices")
+def get_voices():
+    # Always reload from file to get the most recent data
+    try:
+        current_voices = load_voices()
+        return current_voices
+    except FileNotFoundError:
+        raise HTTPException(status_code=500, detail="voices.json not found")
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=500, detail="Invalid voices.json format")
+
+@app.post("/read")
+def read_text(request: ReadRequest):
+    voice_id = request.voice
+    text = request.text
+    
+    # Refresh voice data to ensure we have the latest voices
+    refresh_voices_data()
+    
+    if voice_id not in voice_audio_map:
+        raise HTTPException(status_code=400, detail="Voice not found")
+    
+    audio_prompt_path = voice_audio_map[voice_id]
+    if not os.path.exists(audio_prompt_path):
+        raise HTTPException(status_code=400, detail="Audio prompt file not found")
+    
+    # Generate speech conditioned on audio prompt
+    wav = model.generate(text, audio_prompt_path=audio_prompt_path)
+    
+    # Fix tensor shape for torchaudio.save: [channels, samples]
+    audio_tensor = wav.squeeze(0).unsqueeze(0) # remove batch dim, add channel dim
+    
+    # Save to a temporary file (overwrite each time)
+    output_path = os.path.join(os.path.dirname(__file__), "output.wav")
+    torchaudio.save(output_path, audio_tensor, sample_rate=model.sr)
+    
+    # Append timestamp as cache buster
+    audio_url = f"/output.wav?t={int(time.time())}"
+    
+    return {
+        "message": f"Generated speech with {voice_id}",
+        "audio_file": audio_url # Frontend fetches this URL to play
+    }
+
+@app.post("/add-voice")
+async def add_voice(name: str = Form(...), file: UploadFile = Form(...)):
+    # Check extension
+    if not file.filename.lower().endswith(".wav"):
+        raise HTTPException(status_code=400, detail="Only .wav files are supported")
+    
+    # Create voices dir if not exists
+    voices_dir = os.path.join(os.path.dirname(__file__), "voices")
+    os.makedirs(voices_dir, exist_ok=True)
+    
+    # Save file
+    voice_id = str(uuid.uuid4())
+    save_path = os.path.join(voices_dir, f"{voice_id}.wav")
+    
+    with open(save_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+    
+    # Update voices.json
+    voices_data = load_voices()  # Load fresh data
+    
+    new_voice = {
+        "id": voice_id,
+        "name": name,
+        "audio_prompt": f"voices/{voice_id}.wav",
+        "deletable": True  # User-created voices are always deletable
+    }
+    
+    voices_data.append(new_voice)
+    save_voices(voices_data)
+    
+    # Refresh in-memory data
+    refresh_voices_data()
+    
+    return {"message": f"Voice '{name}' added successfully", "voice": new_voice}
+
+@app.delete("/delete-voice")
+def delete_voice(request: DeleteVoiceRequest):
+    voice_id = request.voice_id
+    
+    # Load fresh data to find the voice
+    voices_data = load_voices()
+    voice_to_delete = None
+    for voice in voices_data:
+        if voice["id"] == voice_id:
+            voice_to_delete = voice
+            break
+    
+    if not voice_to_delete:
+        raise HTTPException(status_code=404, detail="Voice not found")
+    
+    # Check if voice is deletable
+    if not voice_to_delete.get("deletable", False):
+        raise HTTPException(status_code=403, detail="This voice cannot be deleted")
+    
+    # Remove audio file
+    audio_file_path = os.path.join(os.path.dirname(__file__), voice_to_delete["audio_prompt"])
+    if os.path.exists(audio_file_path):
+        try:
+            os.remove(audio_file_path)
+        except OSError as e:
+            raise HTTPException(status_code=500, detail=f"Failed to delete audio file: {str(e)}")
+    
+    # Remove voice from data and save
+    voices_data = [v for v in voices_data if v["id"] != voice_id]
+    save_voices(voices_data)
+    
+    # Refresh in-memory data
+    refresh_voices_data()
+    
+    return {"message": f"Voice '{voice_to_delete['name']}' deleted successfully"}
+
+# Static files serving for audio (optional)
+from fastapi.staticfiles import StaticFiles
+app.mount("/", StaticFiles(directory=os.path.dirname(__file__), html=True), name="static")
