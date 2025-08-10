@@ -6,6 +6,12 @@
     "deletable": false
   },
   {
+    "id": "friday",
+    "name": "F.R.I.D.A.Y",
+    "audio_prompt": "voice-audio/friday.wav",
+    "deletable": false
+  },
+  {
     "id": "jarvis",
     "name": "Jarvis",
     "audio_prompt": "voice-audio/jarvis.wav",
