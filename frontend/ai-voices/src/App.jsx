@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
-import { RefreshCcw } from 'lucide-react';
+import { RefreshCcw, Trash } from 'lucide-react';
 import './App.css';
 
 function App() {
@@ -222,7 +222,7 @@ function App() {
                 disabled={isGenerating}
                 title={`Delete ${voice.name}`}
               >
-                🗑️
+                <Trash size={16} />
               </button>
             )
           )}
