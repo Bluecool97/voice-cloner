@@ -195,7 +195,7 @@ function App() {
 
   return (
     <div className="app-container">
-      <h2>AI Voice Reader</h2>
+      <h2>AI Voice Cloner + Reader</h2>
       
       <label>Choose a voice: </label>
       <div className="voice-select-container">

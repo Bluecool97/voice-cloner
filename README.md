@@ -1,4 +1,4 @@
-# AI Voice Cloner
+# AI Voice Cloner + Reader
 
 A complete voice cloning and text-to-speech application built with React, FastAPI, and Chatterbox TTS. This project allows users to clone voices from audio samples and generate natural-sounding speech with a modern web interface.
 
