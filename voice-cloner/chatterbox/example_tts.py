@@ -1,15 +1,8 @@
 import torchaudio as ta
-import torch
+from chatterbox.device import get_device_from_env
 from chatterbox.tts import ChatterboxTTS
 
-# Automatically detect the best available device
-if torch.cuda.is_available():
-    device = "cuda"
-elif torch.backends.mps.is_available():
-    device = "mps"
-else:
-    device = "cpu"
-
+device = get_device_from_env()
 print(f"Using device: {device}")
 
 model = ChatterboxTTS.from_pretrained(device=device)

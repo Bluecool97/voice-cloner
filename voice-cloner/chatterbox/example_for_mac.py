@@ -1,9 +1,9 @@
 import torch
 import torchaudio as ta
+from chatterbox.device import get_device_from_env
 from chatterbox.tts import ChatterboxTTS
 
-# Detect device (Mac with M1/M2/M3/M4)
-device = "mps" if torch.backends.mps.is_available() else "cpu"
+device = get_device_from_env()
 map_location = torch.device(device)
 
 torch_load_original = torch.load

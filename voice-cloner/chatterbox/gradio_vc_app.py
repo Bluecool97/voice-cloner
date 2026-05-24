@@ -1,9 +1,9 @@
-import torch
 import gradio as gr
+from chatterbox.device import get_device_from_env
 from chatterbox.vc import ChatterboxVC
 
 
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+DEVICE = get_device_from_env()
 
 
 model = ChatterboxVC.from_pretrained(DEVICE)

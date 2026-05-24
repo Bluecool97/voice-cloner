@@ -151,6 +151,16 @@ select {
   appearance: none;
 }
 
+select option {
+  background: #f8fafc;
+  color: #111827;
+}
+
+select option:checked {
+  background: #e0e7ff;
+  color: #111827;
+}
+
 select, textarea {
   background: var(--bg-glass);
   color: var(--text-primary);

@@ -7,7 +7,13 @@ import time
 import shutil
 import uuid
 import torchaudio # for saving audio
-from chatterbox import ChatterboxTTS # or however you import your model
+
+from chatterbox.longform import generate_longform_audio
+
+try:
+    from .runtime import get_tts_model
+except ImportError:
+    from runtime import get_tts_model
 
 app = FastAPI()
 app.add_middleware(
@@ -52,9 +58,6 @@ def refresh_voices_data():
 voices = load_voices()
 voice_audio_map = build_voice_audio_map(voices)
 
-# Load your Chatterbox TTS model ONCE here (adjust device if needed)
-model = ChatterboxTTS.from_pretrained("mps") # or "cpu"
-
 @app.get("/voices")
 def get_voices():
     # Always reload from file to get the most recent data
@@ -82,7 +85,9 @@ def read_text(request: ReadRequest):
         raise HTTPException(status_code=400, detail="Audio prompt file not found")
     
     # Generate speech conditioned on audio prompt
-    wav = model.generate(text, audio_prompt_path=audio_prompt_path)
+    model = get_tts_model()
+    generation = generate_longform_audio(model, text, audio_prompt_path=audio_prompt_path)
+    wav = generation.wav
     
     # Fix tensor shape for torchaudio.save: [channels, samples]
     audio_tensor = wav.squeeze(0).unsqueeze(0) # remove batch dim, add channel dim
@@ -96,7 +101,8 @@ def read_text(request: ReadRequest):
     
     return {
         "message": f"Generated speech with {voice_id}",
-        "audio_file": audio_url # Frontend fetches this URL to play
+        "audio_file": audio_url, # Frontend fetches this URL to play
+        "chunks": generation.chunk_count,
     }
 
 @app.post("/add-voice")
