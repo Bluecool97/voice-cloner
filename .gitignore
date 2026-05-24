@@ -344,6 +344,10 @@ paket-files/
 *.pyc
 .venv/
 
+# Runtime audio outputs
+backend/output.wav
+backend/output-*.wav
+
 # Cake - Uncomment if you are using it
 #tools/**
 #!tools/packages.config

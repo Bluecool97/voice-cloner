@@ -27,6 +27,13 @@ class LongFormGenerationResult:
         return len(self.chunks)
 
 
+@dataclass(frozen=True)
+class LongFormProgress:
+    current_chunk: int
+    total_chunks: int
+    text: str
+
+
 def _clean_spaces(text: str) -> str:
     return " ".join(text.split())
 
@@ -169,6 +176,8 @@ def generate_longform_audio(
     cfg_weight=0.5,
     temperature=0.8,
     chunk_retries: int = DEFAULT_CHUNK_RETRIES,
+    progress_callback=None,
+    should_cancel=None,
 ) -> LongFormGenerationResult:
     chunks = split_text_for_tts(
         text,
@@ -181,7 +190,12 @@ def generate_longform_audio(
         model.prepare_conditionals(audio_prompt_path, exaggeration=exaggeration)
 
     wav_chunks = []
-    for chunk in chunks:
+    for chunk_index, chunk in enumerate(chunks, start=1):
+        if should_cancel and should_cancel():
+            raise RuntimeError("Long-form generation cancelled")
+        if progress_callback:
+            progress_callback(LongFormProgress(chunk_index, len(chunks), chunk.text))
+
         attempts = 0
         while True:
             try:
@@ -197,10 +211,15 @@ def generate_longform_audio(
                 )
                 break
             except Exception as exc:
+                if should_cancel and should_cancel():
+                    raise RuntimeError("Long-form generation cancelled") from exc
                 attempts += 1
                 if attempts > chunk_retries:
                     raise RuntimeError(f"Failed to generate TTS chunk: {chunk.text[:80]}") from exc
         wav_chunks.append((wav, chunk.pause_after_ms))
+
+        if should_cancel and should_cancel():
+            raise RuntimeError("Long-form generation cancelled")
 
     wav = concatenate_wav_chunks(wav_chunks, sample_rate=model.sr)
     return LongFormGenerationResult(wav=wav, chunks=chunks)
