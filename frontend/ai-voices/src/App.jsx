@@ -1,7 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import axios from "axios";
-import { RefreshCcw, Trash } from 'lucide-react';
+import { RefreshCcw, Square, Trash } from 'lucide-react';
 import './App.css';
+
+const API_BASE_URL = "http://localhost:8000";
+const POLL_INTERVAL_MS = 500;
 
 function App() {
   const [voices, setVoices] = useState([]);
@@ -14,9 +17,19 @@ function App() {
   const [newVoiceFile, setNewVoiceFile] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [voiceToDelete, setVoiceToDelete] = useState(null);
+  const [activeJobId, setActiveJobId] = useState(null);
+  const [jobStatus, setJobStatus] = useState(null);
+  const pollTimerRef = useRef(null);
+
+  const clearPollTimer = () => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
-    axios.get("http://localhost:8000/voices")
+    axios.get(`${API_BASE_URL}/voices`)
       .then(res => {
         setVoices(res.data);
         if (res.data.length > 0) {
@@ -24,11 +37,13 @@ function App() {
         }
       })
       .catch(err => console.error(err));
+
+    return () => clearPollTimer();
   }, []);
 
   const handleGetVoices = async () => {
     try {
-      const res = await axios.get("http://localhost:8000/voices");
+      const res = await axios.get(`${API_BASE_URL}/voices`);
       setVoices(res.data);
       if (res.data.length > 0) {
         setSelectedVoice(res.data[0].id);
@@ -41,63 +56,126 @@ function App() {
     }
   };
 
+  const finishJob = (status) => {
+    clearPollTimer();
+    setJobStatus(status);
+    setActiveJobId(null);
+    setIsGenerating(false);
+
+    if (status.status === "completed") {
+      setResponse("Generation complete!");
+      if (status.audio_file) {
+        const audio = new Audio(`${API_BASE_URL}${status.audio_file}`);
+        audio.play();
+      }
+    } else if (status.status === "cancelled") {
+      setResponse("Generation cancelled.");
+    } else if (status.status === "failed") {
+      setResponse(status.error || "Generation failed.");
+    }
+  };
+
+  const pollJob = async (jobId) => {
+    try {
+      const res = await axios.get(`${API_BASE_URL}/read-jobs/${jobId}`);
+      const status = res.data;
+      setJobStatus(status);
+
+      if (["completed", "failed", "cancelled"].includes(status.status)) {
+        finishJob(status);
+        return;
+      }
+
+      pollTimerRef.current = setTimeout(() => pollJob(jobId), POLL_INTERVAL_MS);
+    } catch (err) {
+      console.error(err);
+      clearPollTimer();
+      setIsGenerating(false);
+      setActiveJobId(null);
+      setResponse("Lost connection while checking generation progress.");
+    }
+  };
+
+  const getGenerationErrorMessage = (err) => {
+    if (err.response) {
+      const status = err.response.status;
+      const errorMessage = err.response.data?.detail || err.response.data?.message || '';
+
+      if (status === 404) {
+        if (errorMessage.toLowerCase().includes('audio') || errorMessage.toLowerCase().includes('file')) {
+          return "Audio file not found for selected voice. Please try a different voice or contact support.";
+        }
+        if (errorMessage.toLowerCase().includes('voice')) {
+          return "Selected voice not found. Please refresh and try again.";
+        }
+        return "Requested resource not found. Please try again.";
+      }
+      if (status === 400) {
+        if (errorMessage.toLowerCase().includes('audio') || errorMessage.toLowerCase().includes('file')) {
+          return "Invalid audio file for selected voice. Please try a different voice.";
+        }
+        if (errorMessage.toLowerCase().includes('text')) {
+          return "Invalid text input. Please check your text and try again.";
+        }
+        return "Invalid request. Please check your input and try again.";
+      }
+      if (status === 500) {
+        return "Server error occurred. Please try again later or contact support.";
+      }
+      if (status >= 500) {
+        return "Server is temporarily unavailable. Please try again later.";
+      }
+      return `Error: ${errorMessage || 'Unknown server error occurred'}`;
+    }
+    if (err.request) {
+      return "Network error. Please check your connection and try again.";
+    }
+    return "Unexpected error occurred during generation. Please try again.";
+  };
+
   const handleRead = async () => {
+    clearPollTimer();
     setIsGenerating(true);
-    setResponse("Generating");
+    setResponse("");
+    setJobStatus({
+      status: "queued",
+      current_chunk: 0,
+      total_chunks: 0,
+      progress: 0,
+      message: "Preparing generation job"
+    });
 
     try {
-      const res = await axios.post("http://localhost:8000/read", {
+      const res = await axios.post(`${API_BASE_URL}/read-jobs`, {
         voice: selectedVoice,
         text: text
       });
-
-      setResponse("Generation Complete!");
-      
-      if (res.data.audio_file) {
-        const audio = new Audio(`http://localhost:8000${res.data.audio_file}`);
-        audio.play();
-      }
+      setActiveJobId(res.data.job_id);
+      setJobStatus(res.data);
+      pollJob(res.data.job_id);
    } catch (err) {
       console.error(err);
-      
-      // Check for specific error types
-      if (err.response) {
-        // Server responded with an error status
-        const status = err.response.status;
-        const errorMessage = err.response.data?.detail || err.response.data?.message || '';
-        
-        if (status === 404) {
-          if (errorMessage.toLowerCase().includes('audio') || errorMessage.toLowerCase().includes('file')) {
-            setResponse("Audio file not found for selected voice. Please try a different voice or contact support.");
-          } else if (errorMessage.toLowerCase().includes('voice')) {
-            setResponse("Selected voice not found. Please refresh and try again.");
-          } else {
-            setResponse("Requested resource not found. Please try again.");
-          }
-        } else if (status === 400) {
-          if (errorMessage.toLowerCase().includes('audio') || errorMessage.toLowerCase().includes('file')) {
-            setResponse("Invalid audio file for selected voice. Please try a different voice.");
-          } else if (errorMessage.toLowerCase().includes('text')) {
-            setResponse("Invalid text input. Please check your text and try again.");
-          } else {
-            setResponse("Invalid request. Please check your input and try again.");
-          }
-        } else if (status === 500) {
-          setResponse("Server error occurred. Please try again later or contact support.");
-        } else if (status >= 500) {
-          setResponse("Server is temporarily unavailable. Please try again later.");
-        } else {
-          setResponse(`Error: ${errorMessage || 'Unknown server error occurred'}`);
-        }
-      } else if (err.request) {
-        // Network error - request was made but no response received
-        setResponse("Network error. Please check your connection and try again.");
-      } else {
-        // Something else happened in setting up the request
-        setResponse("Unexpected error occurred during generation. Please try again.");
-      }
-    } finally {
+      setResponse(getGenerationErrorMessage(err));
+      setJobStatus(null);
+      setActiveJobId(null);
       setIsGenerating(false);
+    }
+  };
+
+  const handleCancelGeneration = async () => {
+    if (!activeJobId) return;
+
+    clearPollTimer();
+    setJobStatus(prev => prev ? { ...prev, status: "cancelling", message: "Cancelling after the current chunk" } : prev);
+
+    try {
+      const res = await axios.delete(`${API_BASE_URL}/read-jobs/${activeJobId}`);
+      setJobStatus(res.data);
+      pollJob(activeJobId);
+    } catch (err) {
+      console.error(err);
+      setResponse("Unable to cancel generation. Please try again.");
+      pollJob(activeJobId);
     }
   };
 
@@ -113,7 +191,7 @@ function App() {
     if (!voiceToDelete) return;
 
     try {
-      await axios.delete("http://localhost:8000/delete-voice", {
+      await axios.delete(`${API_BASE_URL}/delete-voice`, {
         data: { voice_id: voiceToDelete.id }
       });
 
@@ -155,7 +233,7 @@ function App() {
     formData.append("name", newVoiceName);
     formData.append("file", newVoiceFile);
 
-    axios.post("http://localhost:8000/add-voice", formData, {
+    axios.post(`${API_BASE_URL}/add-voice`, formData, {
       headers: { "Content-Type": "multipart/form-data" }
     })
       .then(res => {
@@ -171,27 +249,8 @@ function App() {
       });
   };
 
-  // Component for animated loading dots
-  const LoadingDots = () => {
-    const [dots, setDots] = useState("");
-
-    useEffect(() => {
-      if (!isGenerating) return;
-
-      const interval = setInterval(() => {
-        setDots(prev => {
-          if (prev === "") return ".";
-          if (prev === ".") return "..";
-          if (prev === "..") return "...";
-          return "";
-        });
-      }, 500);
-
-      return () => clearInterval(interval);
-    }, [isGenerating]);
-
-    return <span className="loading-dots">{dots}</span>;
-  };
+  const progressValue = jobStatus?.progress ?? 0;
+  const hasChunkCount = Boolean(jobStatus?.total_chunks);
 
   return (
     <div className="app-container">
@@ -260,12 +319,44 @@ function App() {
         disabled={isGenerating || !text.trim()}
         className={`read-button ${isGenerating ? "generating" : ""}`}
       >
-        {isGenerating ? "Generating..." : "Read Text"}
+        Read Text
       </button>
+
+      {isGenerating && jobStatus && (
+        <div className="generation-progress" role="status" aria-live="polite">
+          <div className="progress-header">
+            <div>
+              <strong>{jobStatus.message || "Generating audio"}</strong>
+              {hasChunkCount && (
+                <span>
+                  Chunk {jobStatus.current_chunk || 0} of {jobStatus.total_chunks}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="cancel-generation-button"
+              onClick={handleCancelGeneration}
+              disabled={jobStatus.status === "cancelling"}
+              title="Cancel generation"
+            >
+              <Square size={16} />
+              Cancel
+            </button>
+          </div>
+          <div className="progress-track" aria-label="Generation progress">
+            <div className="progress-fill" style={{ width: `${Math.max(0, Math.min(100, progressValue))}%` }} />
+          </div>
+          <div className="progress-meta">
+            <span>{progressValue}%</span>
+            <span>{jobStatus.status}</span>
+          </div>
+        </div>
+      )}
 
       {response && (
         <div className="response-text">
-          <strong>Response:&nbsp;</strong> {response}{isGenerating && <LoadingDots />}
+          <strong>Response:&nbsp;</strong> {response}
         </div>
       )}
 

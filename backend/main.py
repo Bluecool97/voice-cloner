@@ -8,11 +8,13 @@ import shutil
 import uuid
 import torchaudio # for saving audio
 
-from chatterbox.longform import generate_longform_audio
+from chatterbox.longform import generate_longform_audio, split_text_for_tts
 
 try:
+    from .jobs import ReadJobStore, start_thread
     from .runtime import get_tts_model
 except ImportError:
+    from jobs import ReadJobStore, start_thread
     from runtime import get_tts_model
 
 app = FastAPI()
@@ -57,6 +59,7 @@ def refresh_voices_data():
 # Initial load
 voices = load_voices()
 voice_audio_map = build_voice_audio_map(voices)
+read_jobs = ReadJobStore()
 
 @app.get("/voices")
 def get_voices():
@@ -104,6 +107,98 @@ def read_text(request: ReadRequest):
         "audio_file": audio_url, # Frontend fetches this URL to play
         "chunks": generation.chunk_count,
     }
+
+def _job_output_url(job_id):
+    return f"/output-{job_id}.wav?t={int(time.time())}"
+
+def _run_read_job(job_id):
+    job = read_jobs.get(job_id)
+    if not job:
+        return
+
+    def mark_running(job_data):
+        job_data.status = "running"
+
+    read_jobs.update(job_id, mark_running)
+
+    def update_progress(progress_event):
+        def apply(job_data):
+            job_data.status = "cancelling" if job_data.cancel_event.is_set() else "running"
+            job_data.current_chunk = progress_event.current_chunk
+            job_data.total_chunks = progress_event.total_chunks
+            job_data.current_text = progress_event.text
+            job_data.progress = int((progress_event.current_chunk / progress_event.total_chunks) * 100)
+
+        read_jobs.update(job_id, apply)
+
+    try:
+        model = get_tts_model()
+        generation = generate_longform_audio(
+            model,
+            job.text,
+            audio_prompt_path=job.audio_prompt_path,
+            progress_callback=update_progress,
+            should_cancel=job.cancel_event.is_set,
+        )
+
+        output_path = os.path.join(os.path.dirname(__file__), f"output-{job_id}.wav")
+        torchaudio.save(output_path, generation.wav, sample_rate=model.sr)
+        audio_url = _job_output_url(job_id)
+
+        def mark_completed(job_data):
+            job_data.status = "completed"
+            job_data.current_chunk = generation.chunk_count
+            job_data.total_chunks = generation.chunk_count
+            job_data.progress = 100
+            job_data.audio_file = audio_url
+
+        read_jobs.update(job_id, mark_completed)
+    except Exception as exc:
+        def mark_failed_or_cancelled(job_data):
+            if job_data.cancel_event.is_set():
+                job_data.status = "cancelled"
+                job_data.progress = job_data.progress or 0
+                job_data.error = None
+            else:
+                job_data.status = "failed"
+                job_data.error = str(exc)
+
+        read_jobs.update(job_id, mark_failed_or_cancelled)
+
+@app.post("/read-jobs")
+def create_read_job(request: ReadRequest):
+    refresh_voices_data()
+
+    if request.voice not in voice_audio_map:
+        raise HTTPException(status_code=400, detail="Voice not found")
+
+    audio_prompt_path = voice_audio_map[request.voice]
+    if not os.path.exists(audio_prompt_path):
+        raise HTTPException(status_code=400, detail="Audio prompt file not found")
+
+    chunks = split_text_for_tts(request.text)
+    job = read_jobs.create(
+        voice_id=request.voice,
+        text=request.text,
+        audio_prompt_path=audio_prompt_path,
+        total_chunks=len(chunks),
+    )
+    start_thread(_run_read_job, job.job_id)
+    return job.to_dict()
+
+@app.get("/read-jobs/{job_id}")
+def get_read_job(job_id: str):
+    snapshot = read_jobs.snapshot(job_id)
+    if not snapshot:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return snapshot
+
+@app.delete("/read-jobs/{job_id}")
+def cancel_read_job(job_id: str):
+    job = read_jobs.cancel(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job.to_dict()
 
 @app.post("/add-voice")
 async def add_voice(name: str = Form(...), file: UploadFile = Form(...)):

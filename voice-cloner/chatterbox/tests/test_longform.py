@@ -116,3 +116,66 @@ def test_generate_longform_audio_retries_transient_chunk_failure():
 
     assert model.calls == ["First sentence.", "Second sentence.", "Second sentence."]
     assert result.wav.tolist() == [[1.0, 3.0]]
+
+
+def test_generate_longform_audio_reports_chunk_progress():
+    class FakeModel:
+        sr = 10
+
+        def prepare_conditionals(self, wav_fpath, exaggeration=0.5):
+            pass
+
+        def generate(self, text, audio_prompt_path=None, **kwargs):
+            return torch.ones(1, 1)
+
+    progress_events = []
+
+    generate_longform_audio(
+        FakeModel(),
+        "First sentence. Second sentence.",
+        audio_prompt_path="voice.wav",
+        max_chars=17,
+        sentence_pause_ms=0,
+        progress_callback=progress_events.append,
+    )
+
+    assert [(event.current_chunk, event.total_chunks, event.text) for event in progress_events] == [
+        (1, 2, "First sentence."),
+        (2, 2, "Second sentence."),
+    ]
+
+
+def test_generate_longform_audio_stops_between_chunks_when_cancelled():
+    class FakeModel:
+        sr = 10
+
+        def __init__(self):
+            self.generated = []
+
+        def prepare_conditionals(self, wav_fpath, exaggeration=0.5):
+            pass
+
+        def generate(self, text, audio_prompt_path=None, **kwargs):
+            self.generated.append(text)
+            return torch.ones(1, 1)
+
+    model = FakeModel()
+
+    def should_cancel():
+        return len(model.generated) >= 1
+
+    try:
+        generate_longform_audio(
+            model,
+            "First sentence. Second sentence.",
+            audio_prompt_path="voice.wav",
+            max_chars=17,
+            sentence_pause_ms=0,
+            should_cancel=should_cancel,
+        )
+    except RuntimeError as exc:
+        assert "cancelled" in str(exc).lower()
+    else:
+        raise AssertionError("Expected cancelled long-form generation")
+
+    assert model.generated == ["First sentence."]
